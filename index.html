@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EduInsights - Educate, Evaluate, Elevate</title>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script>
+    window.addEventListener('error', function(e) {
+      document.body.innerHTML += '<div style="color:red; padding:20px; font-weight:bold; position:absolute; top:0; left:0; z-index:9999; background:white; width:100%;">RUNTIME ERROR: ' + escape(e.message) + '<br/><br/>File: ' + e.filename + ':' + e.lineno + '</div>';
+    });
+  </script>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>

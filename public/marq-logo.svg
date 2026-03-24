@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
+  <g transform="translate(50,50)">
+    <!-- M -->
+    <path d="M0,0 h20 v80 l30,-80 l30,80 l30,-80 h20" fill="black"/>
+    <!-- a -->
+    <path d="M140,40 c0,-22 30,-22 30,0 v40 h-10 v-5 c-15,15 -35,-5 -20,-20 c10,-10 20,-5 20,0 v-15 c0,-10 -20,-10 -20,0" fill="black"/>
+    <!-- r -->
+    <path d="M170,40 h10 v5 c15,-15 35,5 20,20 h-10 c10,-10 0,-20 -10,-10 v25 h-10" fill="black"/>
+    <!-- Q -->
+    <path d="M200,40 c0,-22 30,-22 30,0 v40 c0,22 -30,22 -30,0 z M210,40 v40 c0,10 10,10 10,0 v-40 c0,-10 -10,-10 -10,0" fill="black"/>
+    <!-- Dot -->
+    <circle cx="240" cy="80" r="5" fill="black"/>
+  </g>
+</svg>
