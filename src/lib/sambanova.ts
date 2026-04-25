@@ -1,7 +1,15 @@
 import OpenAI from 'openai';
 
-const client = new OpenAI({
-  apiKey: import.meta.env.VITE_AIMLAPI_KEY || 'dummy_key_to_prevent_crash',
+// Direct SambaNova Cloud Client (preferred for speed)
+const directClient = new OpenAI({
+  apiKey: import.meta.env.VITE_SAMBANOVA_API_KEY || localStorage.getItem('SAMBANOVA_API_KEY') || 'dummy_key',
+  baseURL: "https://api.sambanova.ai/v1",
+  dangerouslyAllowBrowser: true
+});
+
+// Existing AIMLAPI Aggregator (fallback)
+const aggregatorClient = new OpenAI({
+  apiKey: import.meta.env.VITE_AIMLAPI_KEY || 'dummy_key',
   baseURL: "https://api.aimlapi.com/v1",
   dangerouslyAllowBrowser: true
 });
@@ -23,34 +31,18 @@ function inferColumnType(headers: string[], data: any[]): ColumnClassification {
 
   headers.forEach(header => {
     const headerLower = header.toLowerCase();
-    
-    // Check for student name column
-    if (
-      headerLower.includes('name') || 
-      headerLower.includes('student') ||
-      headerLower === 'full name'
-    ) {
+    if (headerLower.includes('name') || headerLower.includes('student') || headerLower === 'full name') {
       classification.studentName = header;
       return;
     }
-
-    // Check for roll number column
-    if (
-      headerLower.includes('roll') ||
-      headerLower.includes('registration') ||
-      headerLower.includes('reg') ||
-      headerLower.includes('id')
-    ) {
+    if (headerLower.includes('roll') || headerLower.includes('registration') || headerLower.includes('reg') || headerLower.includes('id')) {
       classification.rollNumber = header;
       return;
     }
-
-    // Check for subject columns (typically have numeric values)
     const isNumeric = data.every(row => {
       const value = row[header];
       return value === null || value === '' || !isNaN(value);
     });
-
     if (isNumeric && !headerLower.includes('roll') && !headerLower.includes('id')) {
       classification.subjectColumns.push(header);
     } else {
@@ -63,8 +55,11 @@ function inferColumnType(headers: string[], data: any[]): ColumnClassification {
 
 export async function classifyColumns(headers: string[], data: any[] = []): Promise<ColumnClassification> {
   try {
+    const client = (import.meta.env.VITE_SAMBANOVA_API_KEY || localStorage.getItem('SAMBANOVA_API_KEY')) ? directClient : aggregatorClient;
+    const model = (client === directClient) ? "Llama-4-Maverick-17B-128E-Instruct" : "meta-llama/Llama-4-Maverick-17B-128E-Instruct";
+
     const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
+      model: model,
       messages: [
         {
           role: "system",
@@ -76,7 +71,7 @@ export async function classifyColumns(headers: string[], data: any[] = []): Prom
         }
       ],
       temperature: 0.1,
-      top_p: 0.1
+      response_format: { type: "json_object" }
     });
 
     let result;
@@ -88,19 +83,17 @@ export async function classifyColumns(headers: string[], data: any[] = []): Prom
 
     const classification = {
       ...result,
-      message: 'Successfully classified columns using AI'
+      message: 'Successfully classified columns using SambaNova Llama'
     } as ColumnClassification;
 
-    // Strict filter: Force generic serial columns into 'otherColumns' instead of 'subjectColumns'
+    // Strict filter
     if (classification.subjectColumns) {
       classification.subjectColumns = classification.subjectColumns.filter(sub => {
         const lower = sub.toLowerCase().replace(/[^a-z0-9]/g, '');
         const isUtility = ['sno', 'slno', 'serialno', 'serialnumber', 'id', 'srno', 'no'].includes(lower);
         if (isUtility) {
           classification.otherColumns = classification.otherColumns || [];
-          if (!classification.otherColumns.includes(sub)) {
-            classification.otherColumns.push(sub);
-          }
+          if (!classification.otherColumns.includes(sub)) classification.otherColumns.push(sub);
           return false;
         }
         return true;
@@ -109,24 +102,6 @@ export async function classifyColumns(headers: string[], data: any[] = []): Prom
 
     return classification;
   } catch (error) {
-    console.warn('Error classifying columns with AI, falling back to automatic classification:', error);
-    const classification = inferColumnType(headers, data);
-    
-    // Strict filter for the fallback too
-    if (classification.subjectColumns) {
-      classification.subjectColumns = classification.subjectColumns.filter(sub => {
-        const lower = sub.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const isUtility = ['sno', 'slno', 'serialno', 'serialnumber', 'id', 'srno', 'no'].includes(lower);
-        if (isUtility) {
-          classification.otherColumns = classification.otherColumns || [];
-          if (!classification.otherColumns.includes(sub)) {
-            classification.otherColumns.push(sub);
-          }
-          return false;
-        }
-        return true;
-      });
-    }
-    return classification;
+    return inferColumnType(headers, data);
   }
 }

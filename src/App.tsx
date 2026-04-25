@@ -8,6 +8,7 @@ import Sidebar from './components/Sidebar';
 import RetestList from './components/RetestList';
 import StudentProfiles from './components/StudentProfiles';
 import LandingPage from './components/LandingPage';
+import CompareResults from './components/CompareResults';
 
 interface StudentData {
   [key: string]: any;
@@ -468,7 +469,7 @@ const sampleData = [
 
 function App() {
   // State
-  const [step, setStep] = useState<'landing' | 'upload' | 'preprocess' | 'analysis' | 'insights' | 'retest' | 'profiles'>('landing');
+  const [step, setStep] = useState<'landing' | 'upload' | 'preprocess' | 'analysis' | 'insights' | 'retest' | 'profiles' | 'compare'>('landing');
 
   // Data State
   const [file, setFile] = useState<File | null>(null);
@@ -485,14 +486,14 @@ function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [usingSampleData, setUsingSampleData] = useState(false);
 
-  // Helper: Navigation logic
   const canNavigate = {
     upload: true,
     preprocess: data.length > 0 && !!passPercentage && !!maxMarks,
     analysis: cleanedData.length > 0,
     insights: cleanedData.length > 0,
     retest: cleanedData.length > 0,
-    profiles: cleanedData.length > 0
+    profiles: cleanedData.length > 0,
+    compare: cleanedData.length > 0 && historicalData.length > 0
   };
 
   const allowedTypes = [
@@ -506,11 +507,69 @@ function App() {
       reader.onload = (e) => {
         try {
           const arrayBuffer = e.target?.result as ArrayBuffer;
-          const data = new Uint8Array(arrayBuffer);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-          const jsonData = XLSX.utils.sheet_to_json(firstSheet);
-          resolve(jsonData as StudentData[]);
+          const rawData = new Uint8Array(arrayBuffer);
+          const workbook = XLSX.read(rawData, { type: 'array' });
+
+          // Read ALL sheets from the workbook
+          const allSheetData: StudentData[][] = workbook.SheetNames.map(name => {
+            const sheet = workbook.Sheets[name];
+            return XLSX.utils.sheet_to_json(sheet) as StudentData[];
+          }).filter(sheetData => sheetData.length > 0);
+
+          if (allSheetData.length === 0) {
+            resolve([]);
+            return;
+          }
+
+          // If only one sheet, return it directly
+          if (allSheetData.length === 1) {
+            resolve(allSheetData[0]);
+            return;
+          }
+
+          // Multiple sheets: find common key columns and merge
+          // Common keys are columns whose header appears in ALL sheets (e.g. Regno, Student's Name)
+          const headerSets = allSheetData.map(sheetData => new Set(Object.keys(sheetData[0])));
+          const commonKeys: string[] = [...headerSets[0]].filter(key =>
+            headerSets.every(set => set.has(key))
+          );
+
+          if (commonKeys.length === 0) {
+            // No common columns found — just return the first sheet
+            console.warn('No common columns found across sheets; using first sheet only.');
+            resolve(allSheetData[0]);
+            return;
+          }
+
+          // Build a composite key from common columns for each row
+          const buildKey = (row: StudentData) =>
+            commonKeys.map(k => String(row[k] ?? '').trim().toLowerCase()).join('|||');
+
+          // Start with the first sheet as base, then merge in additional sheets
+          const mergedMap = new Map<string, StudentData>();
+          allSheetData[0].forEach(row => {
+            mergedMap.set(buildKey(row), { ...row });
+          });
+
+          for (let i = 1; i < allSheetData.length; i++) {
+            allSheetData[i].forEach(row => {
+              const key = buildKey(row);
+              const existing = mergedMap.get(key);
+              if (existing) {
+                // Merge non-common columns from this sheet into the existing row
+                Object.keys(row).forEach(col => {
+                  if (!commonKeys.includes(col)) {
+                    existing[col] = row[col];
+                  }
+                });
+              } else {
+                // Student only in this sheet — add them with all their data
+                mergedMap.set(key, { ...row });
+              }
+            });
+          }
+
+          resolve(Array.from(mergedMap.values()));
         } catch (error) {
           reject(error);
         }
@@ -834,6 +893,18 @@ function App() {
           </div>
         );
 
+      case 'compare':
+        return (
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <CompareResults
+              data={cleanedData}
+              historicalData={historicalData}
+              passPercentage={Number(passPercentage)}
+              onBack={() => setStep('analysis')}
+            />
+          </div>
+        );
+
       default:
         return null;
     }
@@ -846,6 +917,7 @@ function App() {
           currentStep={step as any}
           onNavigate={(s) => setStep(s)}
           canNavigate={canNavigate}
+          hasHistoricalData={historicalData.length > 0}
           onReset={handleReset}
         />
       )}

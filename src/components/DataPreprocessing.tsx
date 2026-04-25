@@ -73,7 +73,24 @@ export default function DataPreprocessing({ data, onComplete, onBack, setData }:
 
         if (config.type === 'number') {
           const numbers = values.filter(v => !isNaN(v) && v !== null && v !== '').map(Number);
-          statistics[config.originalName].mean = numbers.reduce((a, b) => a + b, 0) / numbers.length;
+          statistics[config.originalName].mean = numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : 0;
+          
+          // Calculate mode
+          const counts = numbers.reduce((acc: any, val) => {
+            acc[val] = (acc[val] || 0) + 1;
+            return acc;
+          }, {});
+          const mode = Object.entries(counts).reduce((a: any, b: any) => b[1] > a[1] ? b : a, [0, 0])[0];
+          statistics[config.originalName].mode = Number(mode);
+        } else {
+          // Mode for text columns
+          const textValues = values.filter(v => v !== null && v !== '');
+          const counts = textValues.reduce((acc: any, val) => {
+            acc[val] = (acc[val] || 0) + 1;
+            return acc;
+          }, {});
+          const mode = Object.entries(counts).reduce((a: any, b: any) => b[1] > a[1] ? b : a, ['', 0])[0];
+          statistics[config.originalName].mode = mode;
         }
       });
 
@@ -129,14 +146,11 @@ export default function DataPreprocessing({ data, onComplete, onBack, setData }:
           if (value === null || value === '') {
             if (config.handleMissing === 'zero') {
               value = 0;
-            } else if (config.handleMissing === 'mean' && stats[config.originalName].mean) {
+            } else if (config.handleMissing === 'mean' && stats[config.originalName]?.mean !== undefined) {
               value = stats[config.originalName].mean;
             } else if (config.handleMissing === 'mode') {
-              const values = data.map(r => r[config.originalName]).filter(v => v !== null && v !== '');
-              const mode = values.reduce((a: any, b: any) =>
-                (a[b] = (a[b] || 0) + 1, a), {});
-              value = Object.entries(mode).reduce((a: any, b: any) =>
-                b[1] > a[1] ? b : a, [null, 0])[0];
+              // Note: stats[config.originalName].mode should be pre-calculated in analyzeData
+              value = stats[config.originalName]?.mode || 0;
             }
           }
 

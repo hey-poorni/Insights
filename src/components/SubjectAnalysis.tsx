@@ -40,11 +40,14 @@ const SubjectAnalysis: React.FC<SubjectAnalysisProps> = ({ data, passPercentage,
 
     return Array.from(subjects).map(subject => {
       const subjectData = data.filter(row => row.subject === subject);
-      const marks = subjectData.map(row => Number(row.marks));
+      const marks = subjectData.map(row => {
+        const val = Number(row.marks);
+        return isNaN(val) ? 0 : val;
+      });
 
-      const average = marks.reduce((a, b) => a + b, 0) / marks.length;
-      const highest = Math.max(...marks);
-      const lowest = Math.min(...marks);
+      const average = marks.reduce((a, b) => a + b, 0) / (marks.length || 1);
+      const highest = marks.length ? Math.max(...marks) : 0;
+      const lowest = marks.length ? Math.min(...marks) : 0;
       const failureCount = marks.filter(mark => mark < passPercentage).length;
       const passRate = ((marks.length - failureCount) / marks.length) * 100;
 
@@ -64,16 +67,12 @@ const SubjectAnalysis: React.FC<SubjectAnalysisProps> = ({ data, passPercentage,
           rank: index + 1
         }));
 
-      const distinctionCount = marks.filter(m => m >= 75).length;
-      const averageCount = marks.filter(m => m >= 60 && m < 75).length;
-      const passCount = marks.filter(m => m >= passPercentage && m < 60).length;
-      const failCount = marks.filter(m => m < passPercentage).length;
+      const passCountTotal = marks.filter(m => m >= passPercentage).length;
+      const failCountTotal = marks.filter(m => m < passPercentage).length;
 
       const subjectDistribution = [
-        { name: 'Distinction', value: distinctionCount, fill: '#10B981' },
-        { name: 'Average', value: averageCount, fill: '#FBBF24' },
-        { name: 'Pass', value: passCount, fill: '#6366F1' },
-        { name: 'Fail', value: failCount, fill: '#EF4444' }
+        { name: 'Pass', value: passCountTotal, fill: '#10B981' },
+        { name: 'Fail', value: failCountTotal, fill: '#EF4444' }
       ].filter(item => item.value > 0);
 
       return {
@@ -98,7 +97,7 @@ const SubjectAnalysis: React.FC<SubjectAnalysisProps> = ({ data, passPercentage,
     }
   }, [subjectStats, selectedSubject]);
 
-  const activeStats = subjectStats.find(s => s.subject === selectedSubject) || subjectStats[0];
+  const activeStats = subjectStats.find(s => s.subject === selectedSubject) || (subjectStats.length > 0 ? subjectStats[0] : null);
 
   const generateExcelReport = async (stats: SubjectStats[]): Promise<Blob> => {
     const workbook = XLSX.utils.book_new();

@@ -4,12 +4,13 @@ import { Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Responsi
 
 interface StudentProfilesProps {
   data: any[];
+  historicalData?: any[];
   passPercentage: number;
   maxMarks: number;
   onBack: () => void;
 }
 
-const StudentProfiles: React.FC<StudentProfilesProps> = ({ data, passPercentage, maxMarks, onBack }) => {
+const StudentProfiles: React.FC<StudentProfilesProps> = ({ data, historicalData = [], passPercentage, maxMarks, onBack }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStudentName, setSelectedStudentName] = useState<string | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
@@ -20,20 +21,20 @@ const StudentProfiles: React.FC<StudentProfilesProps> = ({ data, passPercentage,
     if (data.length === 0) return { subjects: [], classAverages: {}, studentsList: [], mappedStudents: [] };
 
     // Identify subject keys (exclude Name, Roll No, Total, Rank, etc.)
-    const rawSubjects = Object.keys(data[0]).filter(k => 
-      !['Register Number', 'Student Name', 'name', 'roll_number', 'Total', 'Percentage', 'Rank', 'Status'].includes(k) && 
+    const rawSubjects = Object.keys(data[0]).filter(k =>
+      !['Register Number', 'Student Name', 'name', 'roll_number', 'Total', 'Percentage', 'Rank', 'Status'].includes(k) &&
       typeof data[0][k] === 'number'
     );
 
     // If 'subject' and 'marks' are present in rows instead of column-per-subject structure:
-    let isRowBased = data[0].hasOwnProperty('subject') && data[0].hasOwnProperty('marks');
+    let isRowBased = 'subject' in data[0] && 'marks' in data[0];
     let finalSubjects: string[] = [];
     let processedStudents: Record<string, any> = {};
     let averages: Record<string, number> = {};
 
     if (isRowBased) {
       finalSubjects = Array.from(new Set(data.map(d => d.subject)));
-      
+
       // Compute Class Averages
       finalSubjects.forEach(sub => {
         const subData = data.filter(d => d.subject === sub);
@@ -81,13 +82,39 @@ const StudentProfiles: React.FC<StudentProfilesProps> = ({ data, passPercentage,
       .sort((a, b) => b.totalMarks - a.totalMarks)
       .map((s, index) => ({ ...s, rank: index + 1 }));
 
-    return { 
-      subjects: finalSubjects, 
-      classAverages: averages, 
+    return {
+      subjects: finalSubjects,
+      classAverages: averages,
       studentsList: studentsArray.map(s => s.name),
       mappedStudents: studentsArray
     };
   }, [data]);
+
+  const { histMappedStudents } = useMemo(() => {
+    if (!historicalData || historicalData.length === 0) return { histMappedStudents: [] };
+    let isRowBased = 'subject' in historicalData[0] && 'marks' in historicalData[0];
+    let processedHist: Record<string, any> = {};
+    if (isRowBased) {
+      historicalData.forEach(row => {
+        const studentIdentifier = row.name || row['Student Name'] || row['Register Number'];
+        if (!processedHist[studentIdentifier]) processedHist[studentIdentifier] = { name: studentIdentifier, totalMarks: 0, subjects: {} };
+        processedHist[studentIdentifier].subjects[row.subject] = Number(row.marks);
+        processedHist[studentIdentifier].totalMarks += Number(row.marks);
+      });
+    } else {
+      const rawSubjects = Object.keys(historicalData[0]).filter(k => !['Register Number', 'Student Name', 'name', 'roll_number'].includes(k) && typeof historicalData[0][k] === 'number');
+      historicalData.forEach(row => {
+        const studentIdentifier = row['Student Name'] || row['Register Number'] || row.name;
+        if (!processedHist[studentIdentifier]) processedHist[studentIdentifier] = { name: studentIdentifier, totalMarks: 0, subjects: {} };
+        rawSubjects.forEach(sub => {
+          const m = Number(row[sub]) || 0;
+          processedHist[studentIdentifier].subjects[sub] = m;
+          processedHist[studentIdentifier].totalMarks += m;
+        });
+      });
+    }
+    return { histMappedStudents: Object.values(processedHist) };
+  }, [historicalData]);
 
   // Set default
   if (!selectedStudentName && studentsList.length > 0) {
@@ -95,8 +122,9 @@ const StudentProfiles: React.FC<StudentProfilesProps> = ({ data, passPercentage,
   }
 
   const selectedStudent = mappedStudents.find(s => s.name === selectedStudentName);
+  const selectedHistStudent = histMappedStudents.find((s: any) => s.name === selectedStudentName);
 
-  const filteredStudentsList = studentsList.filter(name => 
+  const filteredStudentsList = studentsList.filter(name =>
     name.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
@@ -122,25 +150,58 @@ const StudentProfiles: React.FC<StudentProfilesProps> = ({ data, passPercentage,
     const totalPossible = maxMarks * subjects.length;
     const percentage = ((selectedStudent.totalMarks / totalPossible) * 100).toFixed(1);
     const failedSubjects = barData.filter(d => !d.isPass);
+    const passedSubjects = barData.filter(d => d.isPass);
     const bestSubject = [...barData].sort((a, b) => b.marks - a.marks)[0];
     const worstSubject = [...barData].sort((a, b) => a.marks - b.marks)[0];
     const isHonors = parseFloat(percentage) >= 75;
 
-    const parentReportText = `Dear Parent/Guardian of ${selectedStudent.name},
+    const subjectsToConcentrate = failedSubjects.length > 0
+      ? failedSubjects.map(f => f.subject)
+      : [worstSubject.subject];
 
-I am writing to share a brief update on ${selectedStudent.name}'s recent academic performance. Overall, they have achieved a total of ${selectedStudent.totalMarks} marks, bringing their current average to ${percentage}%.
+    let historicalComparisonText = '';
 
-${selectedStudent.name} has shown fantastic aptitude in ${bestSubject.subject}, scoring ${bestSubject.marks} marks. We are very proud of their dedication in this area.
+    if (selectedHistStudent) {
+      const histTotal = selectedHistStudent.totalMarks;
+      const scoreDiff = selectedStudent.totalMarks - histTotal;
+      if (scoreDiff > 0) {
+        historicalComparisonText = `\nCOMPARATIVE ANALYSIS:\nCompared to previous exam marks, ${selectedStudent.name} has shown improvement, increasing their total score by ${scoreDiff} marks.\n`;
+      } else if (scoreDiff < 0) {
+        historicalComparisonText = `\nCOMPARATIVE ANALYSIS:\nCompared to previous exam marks, ${selectedStudent.name}'s total score has decreased by ${Math.abs(scoreDiff)} marks. We should discuss strategies to help them regain their previous standing.\n`;
+      } else {
+        historicalComparisonText = `\nCOMPARATIVE ANALYSIS:\n${selectedStudent.name} has maintained constant performance compared to previous exam marks.\n`;
+      }
+    }
 
-${failedSubjects.length > 0 
-  ? `However, we would like to collaborate on providing additional support in ${failedSubjects.map(f => f.subject).join(' and ')}, where they scored below the pass threshold. With a bit more targeted focus, we are absolutely confident they can improve these results.` 
-  : `They have successfully passed all of their subjects, which is a great achievement! To push towards the next percentile, we identified ${worstSubject.subject} as the primary area where they can focus their growth in the upcoming term.`}
+    const parentReportText = `ACADEMIC PERFORMANCE REPORT: ${selectedStudent.name.toUpperCase()}
 
-Please let us know if you would like to schedule a brief meeting to discuss their progress and next steps in more detail.
+Dear Parent/Guardian,
+
+We are pleased to share the comprehensive performance report for ${selectedStudent.name}.
+
+SUMMARY METRICS:
+- Total Scored: ${selectedStudent.totalMarks} / ${totalPossible}
+- Overall Percentage: ${percentage}%
+- Class Rank: #${selectedStudent.rank} of ${mappedStudents.length}
+- Subjects Passed: ${passedSubjects.length}
+- Subjects Failed: ${failedSubjects.length}
+${historicalComparisonText}
+DETAILED ANALYSIS:
+${selectedStudent.name} demonstrated exceptional performance in ${bestSubject.subject} with a score of ${bestSubject.marks}.
+
+AREAS FOR CONCENTRATION:
+To improve overall standing, we recommend focusing more attention on the following subjects:
+${subjectsToConcentrate.map(s => `• ${s}`).join('\n')}
+
+${failedSubjects.length > 0
+        ? `Special attention is required in ${failedSubjects.map(f => f.subject).join(' and ')} as these scores are currently below the required pass threshold.`
+        : `While they have passed all subjects, additional focus on ${worstSubject.subject} would help in achieving a higher percentile.`}
+
+We look forward to collaborating with you to support ${selectedStudent.name}'s academic growth.
 
 Best regards,
 [Teacher's Name]
-[School Name]`;
+EduInsights Analytics Platform`;
 
     const handleCopy = () => {
       navigator.clipboard.writeText(parentReportText);
@@ -161,49 +222,53 @@ Best regards,
               <div className="flex flex-wrap gap-3">
                 <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-800/30">
                   <Award className="w-4 h-4 mr-1.5" />
-                  Class Rank: #{selectedStudent.rank} of {mappedStudents.length}
+                  Rank: #{selectedStudent.rank}
                 </span>
                 <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium border ${isHonors ? 'bg-green-50 text-green-700 border-green-100 dark:bg-green-900/30 dark:text-green-300 dark:border-green-800/30' : 'bg-violet-50 text-violet-700 border-violet-100 dark:bg-violet-900/30 dark:text-violet-300 dark:border-violet-800/30'}`}>
                   <Target className="w-4 h-4 mr-1.5" />
-                  {percentage}% Overall
+                  {percentage}%
+                </span>
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 border border-green-100 dark:border-green-800/30">
+                  <CheckCircle className="w-4 h-4 mr-1.5" />
+                  {passedSubjects.length} Passed
                 </span>
                 {failedSubjects.length > 0 && (
                   <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border border-red-100 dark:border-red-800/30">
                     <AlertTriangle className="w-4 h-4 mr-1.5" />
-                    {failedSubjects.length} Subject{failedSubjects.length > 1 ? 's' : ''} Failed
+                    {failedSubjects.length} Failed
                   </span>
                 )}
               </div>
             </div>
           </div>
           <div className="text-right flex flex-col items-end">
-            <p className="text-sm font-medium text-gray-500 dark:text-gray-400">Total Marks</p>
+            <p className="text-sm font-medium text-gray-500 dark:text-gray-400">Total Marks Scored</p>
             <p className="text-4xl font-black text-gray-900 dark:text-white">{selectedStudent.totalMarks}</p>
             <p className="text-xs text-gray-400 mt-1 mb-4">out of {totalPossible}</p>
-            
+
             <button
               onClick={() => setShowReportModal(true)}
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-violet-600 hover:bg-violet-700 transition-colors"
             >
               <Mail className="w-4 h-4 mr-2" />
-              Generate Parent Report
+              Generate Academic Report
             </button>
           </div>
         </div>
 
         {/* Actionable Summary Text */}
         <div className={`p-5 rounded-2xl border ${failedSubjects.length > 0 ? 'bg-red-50 border-red-100 dark:bg-red-900/10 dark:border-red-900/30' : isHonors ? 'bg-green-50 border-green-100 dark:bg-green-900/10 dark:border-green-900/30' : 'bg-blue-50 border-blue-100 dark:bg-blue-900/10 dark:border-blue-900/30'}`}>
-           <h3 className={`text-sm font-bold mb-2 flex items-center ${failedSubjects.length > 0 ? 'text-red-800 dark:text-red-300' : isHonors ? 'text-green-800 dark:text-green-300' : 'text-blue-800 dark:text-blue-300'}`}>
-             <BookOpen className="w-4 h-4 mr-2" />
-             Performance Summary
-           </h3>
-           <p className="text-gray-700 dark:text-gray-300 text-sm leading-relaxed">
-              Based on the latest reports, {selectedStudent.name} is performing strongly in <strong>{bestSubject.subject}</strong> ({bestSubject.marks} marks). 
-              {failedSubjects.length > 0 ? 
-                ` However, immediate intervention is specifically required for ${failedSubjects.map(f => f.subject).join(', ')} to exceed the pass threshold of ${passPercentage} marks.` :
-                ` They have successfully passed all subjects. Their lowest performing area is ${worstSubject.subject} (${worstSubject.marks} marks), which could be a focus for further growth to reach the next percentile.`
-              }
-           </p>
+          <h3 className={`text-sm font-bold mb-2 flex items-center ${failedSubjects.length > 0 ? 'text-red-800 dark:text-red-300' : isHonors ? 'text-green-800 dark:text-green-300' : 'text-blue-800 dark:text-blue-300'}`}>
+            <BookOpen className="w-4 h-4 mr-2" />
+            Detailed Performance Insight
+          </h3>
+          <p className="text-gray-700 dark:text-gray-300 text-sm leading-relaxed">
+            {selectedStudent.name} is ranked <strong>#{selectedStudent.rank}</strong> in the class. They have successfully passed <strong>{passedSubjects.length}</strong> out of {subjects.length} subjects with a total score of <strong>{selectedStudent.totalMarks}/{totalPossible}</strong>.
+            {failedSubjects.length > 0 ?
+              ` Needs to concentrate more on: ${failedSubjects.map(f => f.subject).join(', ')} to improve overall performance.` :
+              ` All subjects passed. However, focusing on ${worstSubject.subject} could further boost their rank.`
+            }
+          </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -242,9 +307,9 @@ Best regards,
                   />
                   {/* Reference line for pass mark */}
                   <Bar dataKey="marks" radius={[4, 4, 0, 0]}>
-                     {barData.map((entry, index) => (
-                       <Cell key={`cell-${index}`} fill={entry.isPass ? '#8b5cf6' : '#ef4444'} />
-                     ))}
+                    {barData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.isPass ? '#8b5cf6' : '#ef4444'} />
+                    ))}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -262,8 +327,8 @@ Best regards,
                     <Mail className="h-5 w-5" />
                   </div>
                   <div>
-                     <h3 className="text-lg font-bold text-gray-900 dark:text-white">Parent Communication Draft</h3>
-                     <p className="text-xs text-gray-500 dark:text-gray-400">Auto-generated performance email ready to send</p>
+                    <h3 className="text-lg font-bold text-gray-900 dark:text-white">Parent Communication Draft</h3>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">Auto-generated performance email ready to send</p>
                   </div>
                 </div>
                 <button
@@ -339,27 +404,27 @@ Best regards,
           </div>
           <div className="flex-1 overflow-y-auto p-2 scrollbar-thin scrollbar-thumb-gray-200 dark:scrollbar-thumb-gray-700">
             {filteredStudentsList.length > 0 ? (
-               filteredStudentsList.map((name) => (
-                 <button
-                   key={name}
-                   onClick={() => setSelectedStudentName(name)}
-                   className={`w-full text-left p-3 mb-1 rounded-xl transition-all duration-200 flex items-center gap-3 ${selectedStudentName === name
-                     ? 'bg-violet-50 dark:bg-violet-900/20 text-violet-900 dark:text-violet-100 shadow-sm ring-1 ring-violet-200 dark:ring-violet-800'
-                     : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white'
-                   }`}
-                 >
-                   <div className={`h-8 w-8 rounded-full flex items-center justify-center font-bold text-xs ${selectedStudentName === name ? 'bg-violet-200 dark:bg-violet-800 text-violet-700 dark:text-violet-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'}`}>
-                     {name.charAt(0).toUpperCase()}
-                   </div>
-                   <div className="truncate flex-1">
-                     <p className="font-semibold text-sm truncate">{name}</p>
-                   </div>
-                 </button>
-               ))
+              filteredStudentsList.map((name) => (
+                <button
+                  key={name}
+                  onClick={() => setSelectedStudentName(name)}
+                  className={`w-full text-left p-3 mb-1 rounded-xl transition-all duration-200 flex items-center gap-3 ${selectedStudentName === name
+                    ? 'bg-violet-50 dark:bg-violet-900/20 text-violet-900 dark:text-violet-100 shadow-sm ring-1 ring-violet-200 dark:ring-violet-800'
+                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white'
+                    }`}
+                >
+                  <div className={`h-8 w-8 rounded-full flex items-center justify-center font-bold text-xs ${selectedStudentName === name ? 'bg-violet-200 dark:bg-violet-800 text-violet-700 dark:text-violet-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'}`}>
+                    {name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="truncate flex-1">
+                    <p className="font-semibold text-sm truncate">{name}</p>
+                  </div>
+                </button>
+              ))
             ) : (
-               <div className="p-6 text-center text-gray-500 text-sm">
-                 No students found.
-               </div>
+              <div className="p-6 text-center text-gray-500 text-sm">
+                No students found.
+              </div>
             )}
           </div>
         </div>

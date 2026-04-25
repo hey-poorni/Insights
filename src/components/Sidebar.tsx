@@ -1,9 +1,9 @@
-import { FileUp, Database, BarChart2, BrainCircuit, LogOut, Sun, Moon, AlertTriangle, User } from 'lucide-react';
+import { FileUp, Database, BarChart2, BrainCircuit, LogOut, Sun, Moon, AlertTriangle, User, GitCompare } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 
 interface SidebarProps {
-    currentStep: 'upload' | 'preprocess' | 'analysis' | 'insights' | 'retest' | 'profiles';
-    onNavigate: (step: 'upload' | 'preprocess' | 'analysis' | 'insights' | 'retest' | 'profiles') => void;
+    currentStep: 'upload' | 'preprocess' | 'analysis' | 'insights' | 'retest' | 'profiles' | 'compare';
+    onNavigate: (step: 'upload' | 'preprocess' | 'analysis' | 'insights' | 'retest' | 'profiles' | 'compare') => void;
     canNavigate: {
         upload: boolean;
         preprocess: boolean;
@@ -11,11 +11,13 @@ interface SidebarProps {
         insights: boolean;
         retest?: boolean;
         profiles?: boolean;
+        compare?: boolean;
     };
+    hasHistoricalData?: boolean;
     onReset: () => void;
 }
 
-export default function Sidebar({ currentStep, onNavigate, canNavigate, onReset }: SidebarProps) {
+export default function Sidebar({ currentStep, onNavigate, canNavigate, hasHistoricalData, onReset }: SidebarProps) {
     const { theme, toggleTheme } = useTheme();
     const userName = localStorage.getItem('userName') || 'User';
 
@@ -61,7 +63,13 @@ export default function Sidebar({ currentStep, onNavigate, canNavigate, onReset 
             label: 'Student Profiles',
             icon: User,
             description: 'Individual Report Cards'
-        }
+        },
+        ...(hasHistoricalData ? [{
+            id: 'compare',
+            label: 'Compare Results',
+            icon: GitCompare,
+            description: 'Term vs Term'
+        }] : [])
     ] as const;
 
     return (

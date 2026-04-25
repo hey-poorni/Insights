@@ -6,9 +6,9 @@ import jsPDF from 'jspdf';
 import * as ReactDOMClient from 'react-dom/client';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
-import { Document, Packer, Paragraph, ImageRun, AlignmentType } from 'docx';
+import { Document, Packer, Paragraph, AlignmentType, Table, TableRow, TableCell, TextRun, PageBreak, HeadingLevel, WidthType, BorderStyle } from 'docx';
 import { saveAs } from 'file-saver';
-import AIAssistantChat from './AIAssistantChat';
+
 import Report from './Report';
 
 interface AIInsightsProps {
@@ -54,9 +54,11 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
       const average = subjectData.reduce((acc, curr) => acc + curr.marks, 0) / subjectData.length;
       const passCount = subjectData.filter(item => item.marks >= passPercentage).length;
       const passRate = (passCount / subjectData.length) * 100;
-      const topScorer = subjectData.reduce((prev, curr) => prev.marks > curr.marks ? prev : curr);
-      const failureCount = subjectData.filter(item => item.marks < passPercentage).length;
-      const studentRankings = subjectData.map(item => ({ name: item.name, marks: item.marks }));
+      const topScorer = subjectData.length > 0 
+        ? subjectData.reduce((prev, curr) => (prev.marks || 0) > (curr.marks || 0) ? prev : curr)
+        : { name: 'N/A', marks: 0 };
+      const failureCount = subjectData.filter(item => (Number(item.marks) || 0) < passPercentage).length;
+      const studentRankings = subjectData.map(item => ({ name: item.name, marks: Number(item.marks) || 0 }));
 
       return {
         subject,
@@ -68,9 +70,25 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
       };
     });
 
-    const bestSubject = subjectStats.reduce((prev, curr) => prev.passRate > curr.passRate ? prev : curr);
-    const worstSubject = subjectStats.reduce((prev, curr) => prev.passRate < curr.passRate ? prev : curr);
-    const overallTopScorer = data.reduce((prev, curr) => prev.marks > curr.marks ? prev : curr);
+    if (subjectStats.length === 0) {
+      return {
+        totalStudents: 0,
+        subjects: 0,
+        subjectStats: [],
+        bestSubject: { subject: 'N/A', passRate: 0, average: 0, failureCount: 0, studentRankings: [], topScorer: { name: 'N/A', marks: 0 } } as any,
+        worstSubject: { subject: 'N/A', passRate: 0, average: 0, failureCount: 0, studentRankings: [], topScorer: { name: 'N/A', marks: 0 } } as any,
+        overallTopScorer: { name: 'N/A', marks: 0 },
+        failureCounts: [],
+        distributionData: [],
+        atRiskStudents: []
+      };
+    }
+
+    const bestSubject = subjectStats.reduce((prev, curr) => (prev.passRate || 0) > (curr.passRate || 0) ? prev : curr);
+    const worstSubject = subjectStats.reduce((prev, curr) => (prev.passRate || 0) < (curr.passRate || 0) ? prev : curr);
+    const overallTopScorer = data.length > 0 
+      ? data.reduce((prev, curr) => (Number(prev.marks) || 0) > (Number(curr.marks) || 0) ? prev : curr)
+      : { name: 'N/A', marks: 0 };
 
     const studentFailures = new Map<string, number>();
     const uniqueStudents = Array.from(new Set(data.map(item => item.name)));
@@ -98,20 +116,16 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
       return { name, avg, hasFailedSubject };
     });
 
-    const distCount = studentPerformance.filter(s => !s.hasFailedSubject && s.avg >= 75).length;
-    const avgCount = studentPerformance.filter(s => !s.hasFailedSubject && s.avg >= 60 && s.avg < 75).length;
-    const passCount = studentPerformance.filter(s => !s.hasFailedSubject && s.avg < 60).length;
-    const failCount = studentPerformance.filter(s => s.hasFailedSubject).length;
+    const overallPassCount = studentPerformance.filter(s => !s.hasFailedSubject).length;
+    const overallFailCount = studentPerformance.filter(s => s.hasFailedSubject).length;
 
     const distributionData = [
-      { name: 'Distinction', value: distCount, fill: '#10B981' },
-      { name: 'Average', value: avgCount, fill: '#FBBF24' },
-      { name: 'Pass', value: passCount, fill: '#6366F1' },
-      { name: 'Fail', value: failCount, fill: '#EF4444' }
+      { name: 'Pass', value: overallPassCount, fill: '#10B981' },
+      { name: 'Fail', value: overallFailCount, fill: '#EF4444' }
     ].filter(item => item.value > 0);
 
     const atRiskStudents: AtRiskStudent[] = [];
-    
+
     uniqueStudentNames.forEach(name => {
       const studentRows = data.filter(d => d.name === name);
       const passedSubjectMarks = studentRows.filter(r => r.marks >= passPercentage).map(r => r.marks);
@@ -120,30 +134,30 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
       if (failedSubjects.length === 0) {
         const borderlineSubjects = studentRows.filter(r => r.marks >= passPercentage && r.marks <= passPercentage + 4);
         if (borderlineSubjects.length > 0) {
-            atRiskStudents.push({
-                name,
-                reason: `Borderline passing in ${borderlineSubjects.map(s => s.subject).join(', ')}`,
-                severity: "medium"
-            });
+          atRiskStudents.push({
+            name,
+            reason: `Borderline passing in ${borderlineSubjects.map(s => s.subject).join(', ')}`,
+            severity: "medium"
+          });
         } else if (passedSubjectMarks.length > 0) {
-            const maxMark = Math.max(...passedSubjectMarks);
-            const minMark = Math.min(...passedSubjectMarks);
-            if (maxMark - minMark >= 40) {
-                atRiskStudents.push({
-                    name,
-                    reason: `High volatility (Max: ${maxMark}, Min: ${minMark})`,
-                    severity: "high"
-                });
-            }
+          const maxMark = Math.max(...passedSubjectMarks);
+          const minMark = Math.min(...passedSubjectMarks);
+          if (maxMark - minMark >= 40) {
+            atRiskStudents.push({
+              name,
+              reason: `High volatility (Max: ${maxMark}, Min: ${minMark})`,
+              severity: "high"
+            });
+          }
         }
       }
     });
 
-    return { 
-      totalStudents, subjects: subjects.length, subjectStats, 
-      bestSubject, worstSubject, overallTopScorer, 
-      failureCounts, distributionData, 
-      atRiskStudents: atRiskStudents.slice(0, 10) 
+    return {
+      totalStudents, subjects: subjects.length, subjectStats,
+      bestSubject, worstSubject, overallTopScorer,
+      failureCounts, distributionData,
+      atRiskStudents: atRiskStudents.slice(0, 10)
     };
   };
 
@@ -151,22 +165,22 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
 
   // Process Historical Data into comparison arrays
   const historicalComparisonData = useMemo(() => {
-     if (historicalData.length === 0) return [];
-     
-     return stats.subjectStats.map(s => {
-        const histSubjectData = historicalData.filter(item => item.subject === s.subject);
-        let histPassRate = 0;
-        if (histSubjectData.length > 0) {
-           const passCount = histSubjectData.filter(item => item.marks >= passPercentage).length;
-           histPassRate = (passCount / histSubjectData.length) * 100;
-        }
+    if (historicalData.length === 0) return [];
 
-        return {
-           subject: s.subject.length > 12 ? s.subject.substring(0, 10) + '..' : s.subject,
-           "Current Term": Number(s.passRate.toFixed(1)),
-           "Previous Term": Number(histPassRate.toFixed(1))
-        };
-     });
+    return stats.subjectStats.map(s => {
+      const histSubjectData = historicalData.filter(item => item.subject === s.subject);
+      let histPassRate = 0;
+      if (histSubjectData.length > 0) {
+        const passCount = histSubjectData.filter(item => item.marks >= passPercentage).length;
+        histPassRate = (passCount / histSubjectData.length) * 100;
+      }
+
+      return {
+        subject: s.subject.length > 12 ? s.subject.substring(0, 10) + '..' : s.subject,
+        "Current Term": Number(s.passRate.toFixed(1)),
+        "Previous Term": Number(histPassRate.toFixed(1))
+      };
+    });
   }, [historicalData, stats.subjectStats, passPercentage]);
 
   const radarData = stats.subjectStats.map((s: any) => ({
@@ -282,52 +296,154 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
   const generateDocxReport = async () => {
     setIsGenerating(true);
     try {
-      const imgDataUrl = await renderReport();
-      if (!imgDataUrl) throw new Error('Failed to generate report image');
+      const uniqueStudentNames = Array.from(new Set(data.map(d => d.name)));
+      const studentPerformance = uniqueStudentNames.map(name => {
+        const studentRows = data.filter(d => d.name === name);
+        const total = studentRows.reduce((sum, row) => sum + row.marks, 0);
+        const avg = total / studentRows.length;
+        const failedAny = studentRows.some(row => row.marks < passPercentage);
+        return { name, total, avg, failedAny, marks: studentRows };
+      }).sort((a, b) => b.avg - a.avg);
 
-      const base64Data = imgDataUrl.replace(/^data:image\/(png|jpeg);base64,/, "");
-      const binaryString = window.atob(base64Data);
-      const len = binaryString.length;
-      const imageArray = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        imageArray[i] = binaryString.charCodeAt(i);
-      }
+      const passedStudents = studentPerformance.filter(s => !s.failedAny);
+      const failedStudents = studentPerformance.filter(s => s.failedAny);
+      const top3Overall = studentPerformance.slice(0, 3);
+      const least3Overall = [...studentPerformance].filter(s => !s.failedAny).reverse().slice(0, 3);
+      const justPassOverall = studentPerformance.filter(s => !s.failedAny && s.avg >= passPercentage && s.avg < passPercentage + 10);
 
-      const getRatio = (): Promise<number> => {
-        return new Promise((res) => {
-          const img = new Image();
-          img.onload = () => res(img.width / img.height);
-          img.src = imgDataUrl;
-        });
-      };
-      const ratio = await getRatio();
-      const docWidth = 600;
-      const docHeight = docWidth / ratio;
+      const tableHeader = (cells: string[]) => new TableRow({
+        children: cells.map(cell => new TableCell({
+          children: [new Paragraph({ text: cell, heading: HeadingLevel.HEADING_4 })],
+          shading: { fill: "F2F2F2" }
+        }))
+      });
+
+      const tableRow = (cells: string[]) => new TableRow({
+        children: cells.map(cell => new TableCell({
+          children: [new Paragraph({ text: cell })]
+        }))
+      });
+
+      const sections = [];
+
+      // --- PAGE 1: OVERALL PERFORMANCE ---
+      const page1Children = [
+        new Paragraph({
+          text: "Academic Performance Report - Overall Class Summary",
+          heading: HeadingLevel.HEADING_1,
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 400 }
+        }),
+
+        new Paragraph({ text: `Total Students: ${uniqueStudentNames.length}`, spacing: { after: 200 } }),
+        new Paragraph({ text: `Total Passed (All Subjects): ${passedStudents.length}`, spacing: { after: 200 } }),
+        new Paragraph({ text: `Total Failed (One or more subjects): ${failedStudents.length}`, spacing: { after: 400 } }),
+
+        new Paragraph({ text: "Top 3 Scorers (Overall)", heading: HeadingLevel.HEADING_2, spacing: { after: 200 } }),
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            tableHeader(["Rank", "Student Name", "Average Percentage"]),
+            ...top3Overall.map((s, i) => tableRow([`#${i + 1}`, s.name, s.avg.toFixed(2) + "%"]))
+          ]
+        }),
+
+        new Paragraph({ text: "Least 3 Scorers (Passing Overall)", heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }),
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            tableHeader(["Rank (Bottom)", "Student Name", "Average Percentage"]),
+            ...least3Overall.map((s, i) => tableRow([`#${i + 1}`, s.name, s.avg.toFixed(2) + "%"]))
+          ]
+        }),
+
+        new Paragraph({ text: "Just Pass Students (Borderline)", heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }),
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: justPassOverall.length > 0 ? justPassOverall.map(s => s.name).join(", ") : "None detected in the borderline range.",
+            })
+          ],
+          spacing: { after: 400 }
+        }),
+
+        new PageBreak()
+      ];
+
+      // --- FURTHER PAGES: SUBJECT WISE ---
+      const subjectPages: any[] = [];
+      stats.subjectStats.forEach((sub, index) => {
+        const sorted = [...sub.studentRankings].sort((a, b) => b.marks - a.marks);
+        const subPassed = sorted.filter(s => s.marks >= passPercentage);
+        const subFailed = sorted.filter(s => s.marks < passPercentage);
+        const top3Sub = sorted.slice(0, 3);
+        const least3Sub = subPassed.reverse().slice(0, 3);
+        const justPassSub = sorted.filter(s => s.marks >= passPercentage && s.marks < passPercentage + 10);
+
+        const pageChildren = [
+          new Paragraph({
+            text: `Subject Analysis: ${sub.subject}`,
+            heading: HeadingLevel.HEADING_1,
+            spacing: { after: 400 }
+          }),
+
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              tableHeader(["Metric", "Value"]),
+              tableRow(["Average Percentage", sub.average.toFixed(2) + "%"]),
+              tableRow(["Pass Percentage", sub.passRate.toFixed(1) + "%"]),
+              tableRow(["Total Students", String(sorted.length)]),
+              tableRow(["Passed Students", String(subPassed.length)]),
+              tableRow(["Failed Students", String(subFailed.length)])
+            ],
+            spacing: { after: 400 }
+          }),
+
+          new Paragraph({ text: "Top 3 Scorers", heading: HeadingLevel.HEADING_3, spacing: { after: 200 } }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              tableHeader(["Rank", "Name", "Marks"]),
+              ...top3Sub.map((s, i) => tableRow([`#${i + 1}`, s.name, String(s.marks)]))
+            ],
+            spacing: { after: 400 }
+          }),
+
+          new Paragraph({ text: "Least 3 Scorers (Passing)", heading: HeadingLevel.HEADING_3, spacing: { after: 200 } }),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              tableHeader(["Rank", "Name", "Marks"]),
+              ...least3Sub.map((s, i) => tableRow([`#${i + 1}`, s.name, String(s.marks)]))
+            ],
+            spacing: { after: 400 }
+          }),
+
+          new Paragraph({ text: "Just Pass Students", heading: HeadingLevel.HEADING_3, spacing: { after: 200 } }),
+          new Paragraph({ text: justPassSub.length > 0 ? justPassSub.map(s => s.name).join(", ") : "None", spacing: { after: 400 } }),
+
+          new Paragraph({ text: "Failed Students List", heading: HeadingLevel.HEADING_3, spacing: { after: 200 } }),
+          new Paragraph({ text: subFailed.length > 0 ? subFailed.map(s => s.name).join(", ") : "None", spacing: { after: 400 } })
+        ];
+
+        if (index < stats.subjectStats.length - 1) {
+          pageChildren.push(new PageBreak());
+        }
+        subjectPages.push(...pageChildren);
+      });
 
       const doc = new Document({
         sections: [{
           properties: {
-            page: {
-              margin: { top: 720, right: 720, bottom: 720, left: 720 } // Standard ~0.5 inch margins
-            }
+            page: { margin: { top: 720, right: 720, bottom: 720, left: 720 } }
           },
-          children: [
-            new Paragraph({
-              alignment: AlignmentType.CENTER,
-              children: [
-                new ImageRun({
-                  data: imageArray,
-                  transformation: { width: docWidth, height: docHeight },
-                  type: "png"
-                })
-              ]
-            })
-          ]
+          children: [...page1Children, ...subjectPages]
         }]
       });
 
       const blob = await Packer.toBlob(doc);
-      saveAs(blob, "student-achievement-report.docx");
+      saveAs(blob, "Class-Performance-Report.docx");
     } catch (e) {
       console.error('Docx generation error:', e);
     } finally {
@@ -360,6 +476,14 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
           <p className="text-gray-500 dark:text-gray-400">High-level performance insights for your project.</p>
         </div>
         <div className="flex gap-3">
+          <button
+            onClick={generateDocxReport}
+            disabled={isGenerating}
+            className={`inline-flex items-center px-4 py-2 border border-violet-200 dark:border-violet-800 rounded-xl text-sm font-medium text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-colors ${isGenerating ? 'opacity-50 cursor-not-allowed' : ''}`}
+          >
+            {isGenerating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+            Export Word Report
+          </button>
           <button
             onClick={onBack}
             className="inline-flex items-center px-4 py-2 border border-violet-200 dark:border-violet-800 rounded-xl text-sm font-medium text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-colors"
@@ -417,12 +541,12 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
         {/* Main Chart */}
         <div className="lg:col-span-2 bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
           <div className="flex justify-between items-center mb-6">
-             <h3 className="text-lg font-bold text-gray-900 dark:text-white">Subject Pass Rates</h3>
-             {historicalData.length > 0 && (
-               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300">
-                 Historical Comparison Active
-               </span>
-             )}
+            <h3 className="text-lg font-bold text-gray-900 dark:text-white">Subject Pass Rates</h3>
+            {historicalData.length > 0 && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300">
+                Historical Comparison Active
+              </span>
+            )}
           </div>
           <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
@@ -435,7 +559,7 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
                     cursor={{ fill: 'rgba(255,255,255,0.05)' }}
                     contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', backgroundColor: 'rgba(17, 24, 39, 0.9)', color: '#fff' }}
                   />
-                  <Legend verticalAlign="top" height={36} iconType="circle" wrapperStyle={{ fontSize: '12px' }}/>
+                  <Legend verticalAlign="top" height={36} iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
                   <Bar dataKey="Previous Term" fill="#9ca3af" radius={[4, 4, 0, 0]} opacity={0.6} />
                   <Bar dataKey="Current Term" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
                 </BarChart>
@@ -519,8 +643,8 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
               stats.atRiskStudents.map((student: any, idx: number) => (
                 <div key={idx} className="flex flex-col p-3 bg-yellow-50 dark:bg-yellow-900/10 rounded-xl border border-yellow-100 dark:border-yellow-900/30">
                   <div className="flex items-center gap-2 mb-1">
-                     <AlertTriangle className={`h-4 w-4 ${student.severity === 'high' ? 'text-orange-500' : 'text-yellow-500'}`} />
-                     <span className="font-bold text-gray-900 dark:text-white text-sm">{student.name}</span>
+                    <AlertTriangle className={`h-4 w-4 ${student.severity === 'high' ? 'text-orange-500' : 'text-yellow-500'}`} />
+                    <span className="font-bold text-gray-900 dark:text-white text-sm">{student.name}</span>
                   </div>
                   <p className="text-xs text-gray-600 dark:text-gray-400 ml-6">{student.reason}</p>
                 </div>
@@ -552,8 +676,7 @@ const AIInsights: React.FC<AIInsightsProps> = ({ data, historicalData = [], pass
         ))}
       </div>
 
-      {/* Floating Interactive AI Assistant */}
-      <AIAssistantChat stats={stats} data={data} passPercentage={passPercentage} />
+
     </div>
   );
 };
